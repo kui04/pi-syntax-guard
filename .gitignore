@@ -1,0 +1,8 @@
+node_modules/
+.devenv/
+.direnv/
+result
+result-*
+coverage/
+*.log
+.pre-commit-config.yaml

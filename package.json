@@ -1,0 +1,62 @@
+{
+    "name": "pi-syntax-guard",
+    "version": "0.1.0",
+    "description": "Pi extension that blocks syntax errors before the write and edit tools touch the file",
+    "license": "MIT",
+    "type": "module",
+    "author": "kui04",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/kui04/pi-syntax-guard.git"
+    },
+    "homepage": "https://github.com/kui04/pi-syntax-guard#readme",
+    "bugs": {
+        "url": "https://github.com/kui04/pi-syntax-guard/issues"
+    },
+    "keywords": [
+        "pi-package",
+        "pi-extension",
+        "tree-sitter",
+        "syntax",
+        "guard"
+    ],
+    "engines": {
+        "node": ">=22"
+    },
+    "packageManager": "pnpm@12.9.0",
+    "files": [
+        "src",
+        "README.md",
+        "LICENSE"
+    ],
+    "pi": {
+        "extensions": [
+            "./src/index.ts"
+        ]
+    },
+    "scripts": {
+        "lint": "eslint .",
+        "lint:fix": "eslint . --fix",
+        "format": "prettier --write .",
+        "format:check": "prettier --check .",
+        "typecheck": "tsc --noEmit",
+        "test": "vitest run",
+        "test:watch": "vitest",
+        "verify": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test"
+    },
+    "dependencies": {
+        "@xberg-io/tree-sitter-language-pack": "~1.27.4"
+    },
+    "peerDependencies": {
+        "@earendil-works/pi-coding-agent": "*"
+    },
+    "devDependencies": {
+        "@earendil-works/pi-coding-agent": "^1.6.1",
+        "@types/node": "^26.6.11",
+        "eslint": "^10.15.0",
+        "prettier": "^3.10.1",
+        "typescript": "^6.0.3",
+        "typescript-eslint": "^8.74.0",
+        "vitest": "^5.1.2"
+    }
+}
