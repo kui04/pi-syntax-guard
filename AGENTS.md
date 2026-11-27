@@ -18,9 +18,13 @@ Pi extension that blocks a `write` or `edit` tool call when the result would not
     `devenv shell -c "pnpm vitest run tests/<file>"`.
 
 - Do not hand-edit `.devenv/`, `.pre-commit-config.yaml`, or `pnpm-lock.yaml`. Regenerate them with devenv and pnpm.
+- Native integration tests skip unless a grammar is cached. Warm one to run them locally:
+  `node -e 'require("@xberg-io/tree-sitter-language-pack").prefetch(["typescript"])'. CI does this before `pnpm verify`.
 
 ## Guard invariants
 
+- The effective allowlist is `syntax-guard.languages`; `BUILTIN_LANGUAGES` only supplies the default. Never treat the
+  built-in list as the source of truth.
 - Fail open when the language is unsupported, the parser is not cached, or the file cannot be read. Only a parse
   result with an error or a missing node blocks a call, and the block reason must name file, line, and column.
 - Never download a grammar inside `tool_call`; a network fetch there stalls the agent turn. Warm parsers from

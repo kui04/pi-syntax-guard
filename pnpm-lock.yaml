@@ -169,6 +169,9 @@ importers:
       '@xberg-io/tree-sitter-language-pack':
         specifier: ~1.27.4
         version: 1.27.4
+      minimatch:
+        specifier: ^11.0.9
+        version: 11.0.9
     devDependencies:
       '@earendil-works/pi-coding-agent':
         specifier: ^1.6.1

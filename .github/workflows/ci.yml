@@ -16,4 +16,6 @@ jobs:
                   node-version: 24
                   cache: pnpm
             - run: pnpm install --frozen-lockfile
+            # Native integration tests skip without a cached grammar, so warm one first.
+            - run: node -e 'require("@xberg-io/tree-sitter-language-pack").prefetch(["typescript"])'
             - run: pnpm verify

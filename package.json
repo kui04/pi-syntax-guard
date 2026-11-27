@@ -45,7 +45,8 @@
         "verify": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test"
     },
     "dependencies": {
-        "@xberg-io/tree-sitter-language-pack": "~1.27.4"
+        "@xberg-io/tree-sitter-language-pack": "~1.27.4",
+        "minimatch": "^11.0.9"
     },
     "peerDependencies": {
         "@earendil-works/pi-coding-agent": "*"

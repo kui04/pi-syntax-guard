@@ -29,6 +29,7 @@ export default defineConfig(
                 { argsIgnorePattern: "^_", varsIgnorePattern: "^_" },
             ],
             "@typescript-eslint/switch-exhaustiveness-check": "error",
+            "@typescript-eslint/restrict-template-expressions": ["error", { allowNumber: true }],
             curly: ["error", "all"],
             eqeqeq: ["error", "always", { null: "ignore" }],
             "no-console": ["error", { allow: ["warn", "error"] }],
