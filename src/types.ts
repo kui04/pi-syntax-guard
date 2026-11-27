@@ -7,6 +7,10 @@
 /**
  * Languages checked when the user configures none. The effective allowlist is
  * `GuardConfig.languages`; this list only supplies the default.
+ *
+ * `sql` is deliberately absent: no single grammar accepts PostgreSQL dollar
+ * quoting, T-SQL `TOP`, and MySQL syntax together, so checking `.sql` files
+ * would block valid writes. Add `sql` through `syntax-guard.languages` to opt in.
  * Keep names in sync with `detectLanguageFromPath` from the language pack.
  */
 export const BUILTIN_LANGUAGES = [
@@ -23,7 +27,6 @@ export const BUILTIN_LANGUAGES = [
     "ruby",
     "php",
     "bash",
-    "sql",
     "lua",
     "swift",
     "kotlin",
@@ -91,7 +94,8 @@ export type UncheckedReason =
     | "file-too-large"
     | "edits-unpredictable"
     | "parse-cancelled"
-    | "parser-failure";
+    | "parser-failure"
+    | "internal-error";
 
 /** File content together with the language that will parse it. */
 export interface Candidate {

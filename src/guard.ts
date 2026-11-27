@@ -26,6 +26,8 @@ export interface GuardDeps {
     readonly cwd: string;
     readonly mode: GuardMode;
     readonly parser: ParserPort;
+    /** Pack language detection; injected so the core needs no native module. */
+    readonly detectLanguage: (path: string) => string | null;
     /** Reads a file for `edit` prediction; `undefined` when it cannot be read. */
     readonly readFile: (path: AbsolutePath) => Promise<string | undefined>;
 }
@@ -60,7 +62,7 @@ function resolveTarget(rawPath: string, deps: GuardDeps, config: GuardConfig): T
     if (isExcluded(relative(deps.cwd, path), config.exclude)) {
         return undefined;
     }
-    const language = resolveLanguage(rawPath, config.languages);
+    const language = resolveLanguage(rawPath, config.languages, deps.detectLanguage);
     if (language === undefined) {
         return undefined;
     }
@@ -139,5 +141,9 @@ async function decide(event: ToolCallEvent, deps: GuardDeps): Promise<GuardDecis
  * @throws Never: an internal failure allows the call.
  */
 export function decideToolCall(event: ToolCallEvent, deps: GuardDeps): Promise<GuardDecision> {
-    return decide(event, deps).catch(() => notEligible());
+    return decide(event, deps).catch((error: unknown) => {
+        // A guard bug must never block work, and must never be silent either.
+        console.error("pi-syntax-guard: internal error", error);
+        return { kind: "allow-unchecked", reason: "internal-error" };
+    });
 }

@@ -3,13 +3,17 @@ import { createAllowlist } from "../src/languages.ts";
 import { asAbsolutePath } from "../src/paths.ts";
 import {
     checkSyntax,
+    planFor,
     toSourcePosition,
     type ParserOutcome,
     type ParserPort,
 } from "../src/parser.ts";
 import type { Candidate, KnownLanguage } from "../src/types.ts";
 
-const language: KnownLanguage = createAllowlist(["typescript"]).allowlist.names[0] ?? fail();
+const language: KnownLanguage =
+    createAllowlist(["typescript"], () => true).allowlist.names[0] ?? fail();
+const jsonLanguage: KnownLanguage =
+    createAllowlist(["json"], () => true).allowlist.names[0] ?? fail();
 
 function fail(): never {
     throw new Error("the pack does not know typescript");
@@ -93,6 +97,25 @@ describe("checkSyntax", () => {
                 limits,
             ),
         ).toEqual({ kind: "unchecked", reason: "parser-failure" });
+    });
+});
+
+describe("planFor", () => {
+    const isJson5Known = (name: string): boolean => name === "json5";
+
+    it("retries json content with json5", () => {
+        expect(planFor(jsonLanguage, isJson5Known)).toEqual({
+            primary: jsonLanguage,
+            fallback: "json5",
+        });
+    });
+
+    it("does not plan a fallback the pack cannot load", () => {
+        expect(planFor(jsonLanguage, () => false)).toEqual({ primary: jsonLanguage });
+    });
+
+    it("plans a single grammar for other languages", () => {
+        expect(planFor(language, isJson5Known)).toEqual({ primary: language });
     });
 });
 

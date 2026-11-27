@@ -16,6 +16,10 @@ Try it for one session without installing:
 pi -e npm:pi-syntax-guard
 ```
 
+Requires pi 1.6 or newer (the extension reads settings through `SettingsManager`) and either pi's compiled binary
+(Bun) or Node.js 22.19+. On a platform without a language-pack binding (for example Termux or FreeBSD) the extension
+still loads, reports itself as unavailable, and leaves every call alone.
+
 ## How it works
 
 The extension listens to the `tool_call` event:
@@ -25,6 +29,8 @@ The extension listens to the `tool_call` event:
    mirrors pi's edit rules: every `oldText` must match exactly, uniquely, and without overlapping another edit.
 3. A parse that reports an error or a missing node blocks the call. The block reason names the file, the line, the
    column, and the offending text, and the file on disk stays untouched.
+4. A `.json` file that fails the strict grammar is retried with `json5`, so comments and trailing commas in
+   `tsconfig.json` and similar files stay valid. A real JSON error fails both grammars and is still blocked.
 
 The guard fails open. A language outside the allowlist, a call it cannot predict, a file it cannot read, a file above
 the size limit, or a missing grammar lets the call through. Only a completed parse with a proven fault blocks.
@@ -59,7 +65,10 @@ trust). Every field is optional:
 | `parseTimeoutMs` | `2000`                      | A parse that exceeds this budget is abandoned.                                      |
 
 Built-in languages: `typescript`, `tsx`, `javascript`, `python`, `rust`, `go`, `java`, `c`, `cpp`, `csharp`, `ruby`,
-`php`, `bash`, `sql`, `lua`, `swift`, `kotlin`, `json`, `yaml`, `toml`, `css`, `html`, `vue`, `svelte`, `nix`.
+`php`, `bash`, `lua`, `swift`, `kotlin`, `json`, `yaml`, `toml`, `css`, `html`, `vue`, `svelte`, `nix`.
+
+`sql` is not checked by default: no single grammar accepts PostgreSQL dollar quoting and T-SQL syntax together, so
+checking `.sql` files would block valid writes. Add `"sql"` to `languages` to opt in.
 
 ## Grammars
 
@@ -79,6 +88,10 @@ Commands:
 - Fuzzy edit matches are not replayed. When an `oldText` only matches after pi's whitespace and quote normalization, the
   call is allowed unchecked rather than predicted.
 - Markdown, lockfiles, and every language outside the allowlist are never parsed.
+- Two `edit` calls that touch the same file in one assistant message are each predicted against the file as it is on
+  disk. If the first leaves the file unparsable and only the second completes it, the first can be blocked. Batch
+  changes to one file into a single `edit` call.
+- A guard bug never blocks a call: it is reported once as `internal-error` and the call runs unchecked.
 - The extension runs under both pi's compiled binary (Bun) and the npm package (Node >= 22.19).
 
 ## Development

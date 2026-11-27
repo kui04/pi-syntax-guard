@@ -5,7 +5,7 @@ import {
     type ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
 import { decideToolCall } from "./guard.ts";
-import { createAllowlist } from "./languages.ts";
+import { createAllowlist, loadPack, type PackFacade } from "./languages.ts";
 import { createNativeParserPort, type ParserPort } from "./parser.ts";
 import { loadGuardMode, type ParsedGuardMode } from "./settings.ts";
 import type { AbsolutePath, GuardConfig, GuardMode, KnownLanguage } from "./types.ts";
@@ -15,7 +15,9 @@ import { warmLanguages, type WarmOutcome } from "./warm.ts";
 export interface GuardWiring {
     /** Reads the `syntax-guard` settings value for a session. */
     readSettings(cwd: string): unknown;
-    createParser(): ParserPort;
+    /** Loads the native pack; rejects when the platform has no binding. */
+    loadPack(): Promise<PackFacade>;
+    createParser(pack: PackFacade): ParserPort;
     warm(languages: readonly KnownLanguage[]): Promise<WarmOutcome>;
 }
 
@@ -28,13 +30,22 @@ function readGuardSettings(cwd: string): unknown {
 function defaultWiring(): GuardWiring {
     return {
         readSettings: readGuardSettings,
+        loadPack,
         createParser: createNativeParserPort,
         warm: (languages) => warmLanguages(languages),
     };
 }
 
-function loadMode(wiring: GuardWiring, cwd: string): ParsedGuardMode {
-    return loadGuardMode(wiring.readSettings(cwd), createAllowlist);
+/** Used before the pack loads and when it cannot load, so no call reaches native code. */
+const unavailablePort: ParserPort = {
+    cachedLanguages: () => new Set<string>(),
+    parse: () => ({ kind: "failed", message: "language pack is unavailable" }),
+};
+
+function loadMode(wiring: GuardWiring, cwd: string, pack: PackFacade): ParsedGuardMode {
+    return loadGuardMode(wiring.readSettings(cwd), (names) =>
+        createAllowlist(names, (name) => pack.hasLanguage(name)),
+    );
 }
 
 function statusText(mode: GuardMode): string {
@@ -80,10 +91,15 @@ export default function piSyntaxGuard(
 ): void {
     let mode: GuardMode = { kind: "disabled" };
     let parser: ParserPort | undefined;
+    let pack: PackFacade | undefined;
+    let detectLanguage: (path: string) => string | null = () => null;
     const notified = new Set<string>();
 
     const getParser = (): ParserPort => {
-        parser ??= wiring.createParser();
+        if (pack === undefined) {
+            return unavailablePort;
+        }
+        parser ??= wiring.createParser(pack);
         return parser;
     };
 
@@ -104,11 +120,32 @@ export default function piSyntaxGuard(
         });
     };
 
-    pi.on("session_start", (_event, ctx) => {
-        const parsed = loadMode(wiring, ctx.cwd);
-        mode = parsed.mode;
-        notified.clear();
+    const reportUnavailable = (ctx: ExtensionContext, message: string): void => {
+        if (!ctx.hasUI) {
+            return;
+        }
+        ctx.ui.setStatus("syntax-guard", "syntax-guard: unavailable");
+        ctx.ui.notify(`pi-syntax-guard is unavailable: ${message}`, "warning");
+    };
+
+    pi.on("session_start", async (_event, ctx) => {
+        mode = { kind: "disabled" };
         parser = undefined;
+        pack = undefined;
+        detectLanguage = () => null;
+        notified.clear();
+
+        try {
+            pack = await wiring.loadPack();
+        } catch (error) {
+            reportUnavailable(ctx, error instanceof Error ? error.message : String(error));
+            return;
+        }
+
+        const loaded = pack;
+        detectLanguage = (path) => loaded.detectLanguageFromPath(path);
+        const parsed = loadMode(wiring, ctx.cwd, loaded);
+        mode = parsed.mode;
 
         if (ctx.hasUI) {
             ctx.ui.setStatus("syntax-guard", statusText(mode));
@@ -126,6 +163,7 @@ export default function piSyntaxGuard(
             cwd: ctx.cwd,
             mode,
             parser: getParser(),
+            detectLanguage,
             readFile: readFilePort,
         });
 

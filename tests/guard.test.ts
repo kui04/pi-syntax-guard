@@ -5,7 +5,7 @@ import { createAllowlist } from "../src/languages.ts";
 import type { ParserOutcome, ParserPort } from "../src/parser.ts";
 import type { AbsolutePath, GuardMode } from "../src/types.ts";
 
-const languages = createAllowlist(["typescript", "javascript"]).allowlist;
+const languages = createAllowlist(["typescript", "javascript"], () => true).allowlist;
 
 function activeMode(overrides: { exclude?: readonly string[] } = {}): GuardMode {
     return {
@@ -43,7 +43,14 @@ function deps(
         Promise.resolve(undefined),
     mode: GuardMode = activeMode(),
 ): GuardDeps {
-    return { cwd: "/repo", mode, parser: port, readFile };
+    return {
+        cwd: "/repo",
+        mode,
+        parser: port,
+        readFile,
+        detectLanguage: (path: string) =>
+            path.endsWith(".ts") ? "typescript" : path.endsWith(".md") ? "markdown" : null,
+    };
 }
 
 function writeEvent(path: string, content: string): WriteToolCallEvent {
@@ -210,6 +217,6 @@ describe("decideToolCall", () => {
 
         const decision = await decideToolCall(writeEvent("src/a.ts", "}"), deps(brokenPort));
 
-        expect(decision).toEqual({ kind: "allow", checked: false });
+        expect(decision).toEqual({ kind: "allow-unchecked", reason: "internal-error" });
     });
 });

@@ -1,53 +1,62 @@
-import { downloadedLanguages } from "@xberg-io/tree-sitter-language-pack";
 import { describe, expect, it } from "vitest";
 import { decideToolCall } from "../src/guard.ts";
-import { createAllowlist, resolveLanguage } from "../src/languages.ts";
+import { createAllowlist, loadPack, resolveLanguage, type PackFacade } from "../src/languages.ts";
 import { asAbsolutePath } from "../src/paths.ts";
-import { checkSyntax, createNativeParserPort } from "../src/parser.ts";
+import { checkSyntax, createNativeParserPort, planFor } from "../src/parser.ts";
 import { DEFAULT_WARM_LANGUAGES } from "../src/settings.ts";
-import type { KnownLanguage } from "../src/types.ts";
+import type { Candidate, KnownLanguage } from "../src/types.ts";
 import { warmLanguages } from "../src/warm.ts";
 
 /**
  * These tests use the real native parser. They skip unless a grammar is already
- * cached, so they never download inside a test run; CI warms typescript first.
+ * cached, so they never download inside a test run; CI warms grammars first.
  */
-const cached = new Set(downloadedLanguages());
-const hasTypescript = cached.has("typescript");
-
-const language: KnownLanguage | undefined = hasTypescript
-    ? createAllowlist(["typescript"]).allowlist.names[0]
-    : undefined;
+const pack: PackFacade | undefined = await loadPack().catch(() => undefined);
+const cached = new Set(pack?.downloadedLanguages() ?? []);
+const hasTypescript = pack !== undefined && cached.has("typescript");
+const hasJson = pack !== undefined && cached.has("json") && cached.has("json5");
 
 const limits = { maxFileBytes: 2_000_000, parseTimeoutMs: 2_000 };
 
-describe.skipIf(!hasTypescript)("native parser", () => {
-    it("accepts valid typescript", () => {
-        if (language === undefined) {
-            throw new Error("expected a known language");
-        }
-        const port = createNativeParserPort();
-        const candidate = {
-            path: asAbsolutePath("/repo", "a.ts"),
-            language,
-            content: "const a: number = 1;\n",
-        };
+function known(name: string): KnownLanguage {
+    if (pack === undefined) {
+        throw new Error("pack unavailable");
+    }
+    const [first] = createAllowlist([name], (candidate) => pack.hasLanguage(candidate)).allowlist
+        .names;
+    if (first === undefined) {
+        throw new Error(`the pack does not know ${name}`);
+    }
+    return first;
+}
 
-        expect(checkSyntax(candidate, port, limits)).toEqual({ kind: "valid" });
+function candidate(name: string, content: string): Candidate {
+    if (pack === undefined) {
+        throw new Error("pack unavailable");
+    }
+    return { path: asAbsolutePath("/repo", name), language: known("typescript"), content };
+}
+
+describe.skipIf(!hasTypescript)("native parser", () => {
+    const port = pack === undefined ? undefined : createNativeParserPort(pack);
+
+    it("accepts valid typescript", () => {
+        if (port === undefined) {
+            throw new Error("pack unavailable");
+        }
+
+        expect(checkSyntax(candidate("a.ts", "const a: number = 1;\n"), port, limits)).toEqual({
+            kind: "valid",
+        });
     });
 
     it("blocks a missing closing brace and reports its position", () => {
-        if (language === undefined) {
-            throw new Error("expected a known language");
+        if (port === undefined) {
+            throw new Error("pack unavailable");
         }
-        const port = createNativeParserPort();
-        const candidate = {
-            path: asAbsolutePath("/repo", "a.ts"),
-            language,
-            content: "function f() {\n    return 1;\n",
-        };
+        const content = "function f() {\n    return 1;\n";
 
-        const verdict = checkSyntax(candidate, port, limits);
+        const verdict = checkSyntax(candidate("a.ts", content), port, limits);
 
         if (verdict.kind !== "invalid") {
             throw new Error(`expected invalid, got ${verdict.kind}`);
@@ -57,29 +66,82 @@ describe.skipIf(!hasTypescript)("native parser", () => {
         expect(verdict.faults[0].detail).toContain("missing");
     });
 
-    it("blocks a statement the grammar cannot parse", () => {
-        if (language === undefined) {
-            throw new Error("expected a known language");
+    it("quotes the offending text after multi-byte characters", () => {
+        if (port === undefined) {
+            throw new Error("pack unavailable");
         }
-        const port = createNativeParserPort();
-        const candidate = {
-            path: asAbsolutePath("/repo", "a.ts"),
-            language,
-            content: "const a = ;\n",
-        };
+        const content = 'const label = "这是一段中文字符串，用来测试字节偏移";\nconst broken = ;\n';
 
-        const verdict = checkSyntax(candidate, port, limits);
+        const verdict = checkSyntax(candidate("a.ts", content), port, limits);
 
         if (verdict.kind !== "invalid") {
             throw new Error(`expected invalid, got ${verdict.kind}`);
         }
-        expect(verdict.faults[0].position.line).toBe(1);
+        // Byte offsets must not leak into a UTF-16 slice, or the excerpt is lost.
+        expect(verdict.faults[0].detail).toContain("=");
+        expect(verdict.faults[0].detail).not.toBe("unexpected syntax");
+    });
+});
+
+describe.skipIf(!hasJson)("json and jsonc", () => {
+    const port = pack === undefined ? undefined : createNativeParserPort(pack);
+    const jsonLanguages =
+        pack === undefined
+            ? undefined
+            : createAllowlist(["json"], (name) => pack.hasLanguage(name)).allowlist;
+
+    function jsonCandidate(content: string): Candidate {
+        if (pack === undefined || jsonLanguages === undefined) {
+            throw new Error("pack unavailable");
+        }
+        const [language] = jsonLanguages.names;
+        if (language === undefined) {
+            throw new Error("json is not known");
+        }
+        return { path: asAbsolutePath("/repo", "tsconfig.json"), language, content };
+    }
+
+    it("accepts a tsconfig with comments and a trailing comma", () => {
+        if (port === undefined) {
+            throw new Error("pack unavailable");
+        }
+        const content = '{\n    // strict mode\n    "compilerOptions": { "strict": true },\n}\n';
+
+        expect(checkSyntax(jsonCandidate(content), port, limits)).toEqual({ kind: "valid" });
+    });
+
+    it("still blocks a real json error", () => {
+        if (port === undefined) {
+            throw new Error("pack unavailable");
+        }
+
+        const verdict = checkSyntax(jsonCandidate('{"a": 1,, }'), port, limits);
+
+        expect(verdict.kind).toBe("invalid");
+    });
+});
+
+describe.skipIf(!hasJson)("json fallback plan", () => {
+    it("plans json5 for json when the pack knows it", () => {
+        if (pack === undefined) {
+            throw new Error("pack unavailable");
+        }
+
+        expect(planFor(known("json"), (name) => pack.hasLanguage(name))).toEqual({
+            primary: "json",
+            fallback: "json5",
+        });
     });
 });
 
 describe.skipIf(!hasTypescript)("native guard", () => {
     it("blocks a write of unparsable typescript end to end", async () => {
-        const languages = createAllowlist(["typescript"]).allowlist;
+        if (pack === undefined) {
+            throw new Error("pack unavailable");
+        }
+        const languages = createAllowlist(["typescript"], (name) =>
+            pack.hasLanguage(name),
+        ).allowlist;
 
         const decision = await decideToolCall(
             {
@@ -101,7 +163,8 @@ describe.skipIf(!hasTypescript)("native guard", () => {
                         parseTimeoutMs: 2_000,
                     },
                 },
-                parser: createNativeParserPort(),
+                parser: createNativeParserPort(pack),
+                detectLanguage: (path) => pack.detectLanguageFromPath(path),
                 readFile: () => Promise.resolve(undefined),
             },
         );
@@ -111,28 +174,34 @@ describe.skipIf(!hasTypescript)("native guard", () => {
 });
 
 describe("language resolution against the pack", () => {
-    it("resolves every default warm language", () => {
-        const { allowlist } = createAllowlist([...DEFAULT_WARM_LANGUAGES]);
+    it.skipIf(pack === undefined)("resolves every default warm language", () => {
+        if (pack === undefined) {
+            throw new Error("pack unavailable");
+        }
+        const { allowlist } = createAllowlist([...DEFAULT_WARM_LANGUAGES], (name) =>
+            pack.hasLanguage(name),
+        );
 
         for (const name of DEFAULT_WARM_LANGUAGES) {
             expect(allowlist.has(name)).toBe(true);
         }
     });
 
-    it("maps a typescript file to typescript", () => {
-        const { allowlist } = createAllowlist(["typescript"]);
+    it.skipIf(pack === undefined)("maps a typescript file to typescript", () => {
+        if (pack === undefined) {
+            throw new Error("pack unavailable");
+        }
+        const { allowlist } = createAllowlist(["typescript"], (name) => pack.hasLanguage(name));
 
-        expect(resolveLanguage("src/a.ts", allowlist)).toBe("typescript");
+        expect(
+            resolveLanguage("src/a.ts", allowlist, (path) => pack.detectLanguageFromPath(path)),
+        ).toBe("typescript");
     });
 });
 
 describe.skipIf(!hasTypescript)("worker warm-up", () => {
     it("reports a warmed grammar without blocking the caller", async () => {
-        if (language === undefined) {
-            throw new Error("expected a known language");
-        }
-
-        const outcome = await warmLanguages([language]);
+        const outcome = await warmLanguages([known("typescript")]);
 
         expect(outcome.kind).toBe("warmed");
     }, 60_000);

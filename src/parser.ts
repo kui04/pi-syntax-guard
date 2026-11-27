@@ -1,10 +1,6 @@
 import { Buffer } from "node:buffer";
-import {
-    downloadedLanguages,
-    getParser,
-    type Node as SitterNode,
-    type Parser,
-} from "@xberg-io/tree-sitter-language-pack";
+import type { PackFacade, PackNode } from "./languages.ts";
+import { toKnownLanguage } from "./languages.ts";
 import type {
     Candidate,
     KnownLanguage,
@@ -19,12 +15,27 @@ const MAX_REPORTED_FAULTS = 20;
 /** Longest error excerpt quoted back to the model. */
 const MAX_EXCERPT_LENGTH = 60;
 
+/**
+ * Grammars tried for one language, in order. `json5` accepts the comments and
+ * trailing commas that `tsconfig.json` and friends legitimately contain.
+ */
+export interface ParserPlan {
+    readonly primary: KnownLanguage;
+    readonly fallback?: KnownLanguage;
+}
+
 /** What one parse attempt produced. */
 export type ParserOutcome =
     | { readonly kind: "valid" }
     | { readonly kind: "invalid"; readonly faults: SyntaxFaults }
     | { readonly kind: "cancelled" }
     | { readonly kind: "failed"; readonly message: string };
+
+/** Per-call parse inputs. The cache set is passed in so the directory is read once. */
+export interface ParseOptions {
+    readonly timeoutMs: number;
+    readonly cached: ReadonlySet<string>;
+}
 
 /**
  * The native parser, narrowed to what the guard needs. Tests replace this port
@@ -34,13 +45,30 @@ export interface ParserPort {
     /** Languages whose grammar is present locally. Must not touch the network. */
     cachedLanguages(): ReadonlySet<string>;
     /** Parses content with a wall-clock budget. Never throws. */
-    parse(language: KnownLanguage, content: string, timeoutMs: number): ParserOutcome;
+    parse(language: KnownLanguage, content: string, options: ParseOptions): ParserOutcome;
 }
 
 /** Size and time limits taken from the guard configuration. */
 export interface ParseLimits {
     readonly maxFileBytes: number;
     readonly parseTimeoutMs: number;
+}
+
+/**
+ * Chooses the grammars for a language.
+ *
+ * @param language Allowlisted language of the file.
+ * @param isKnown Pack registry check, so the fallback is only planned when present.
+ * @returns The grammar order; a language without a fallback parses once.
+ */
+export function planFor(language: KnownLanguage, isKnown: (name: string) => boolean): ParserPlan {
+    if (language === "json") {
+        const json5 = toKnownLanguage("json5", isKnown);
+        if (json5 !== undefined) {
+            return { primary: language, fallback: json5 };
+        }
+    }
+    return { primary: language };
 }
 
 /**
@@ -57,9 +85,13 @@ export function toSourcePosition(
     return { line: row + 1, column: column + 1 };
 }
 
-function excerpt(content: string, node: SitterNode): string {
-    const [firstLine = ""] = content.slice(node.startByte(), node.endByte()).split("\n");
-    const trimmed = firstLine.trim();
+/** Byte offsets are the only ones tree-sitter reports, so slice the UTF-8 bytes. */
+function excerpt(contentBytes: Buffer, node: PackNode): string {
+    const text = contentBytes
+        .subarray(node.startByte(), node.endByte())
+        .toString("utf8")
+        .split("\n")[0];
+    const trimmed = (text ?? "").trim();
     if (trimmed.length === 0) {
         return "unexpected syntax";
     }
@@ -71,9 +103,10 @@ function excerpt(content: string, node: SitterNode): string {
 }
 
 /** Walks the tree in document order and collects error and missing nodes. */
-function collectFaults(root: SitterNode, content: string): SyntaxFaults {
+function collectFaults(root: PackNode, content: string): SyntaxFaults {
+    const contentBytes = Buffer.from(content, "utf8");
     const faults: SyntaxFault[] = [];
-    const pending: SitterNode[] = [root];
+    const pending: PackNode[] = [root];
 
     while (pending.length > 0 && faults.length < MAX_REPORTED_FAULTS) {
         const node = pending.pop();
@@ -90,7 +123,7 @@ function collectFaults(root: SitterNode, content: string): SyntaxFaults {
         if (node.isError()) {
             faults.push({
                 position: toSourcePosition(node.startPosition().row, node.startPosition().column),
-                detail: excerpt(content, node),
+                detail: excerpt(contentBytes, node),
             });
             continue;
         }
@@ -111,40 +144,60 @@ function collectFaults(root: SitterNode, content: string): SyntaxFaults {
 }
 
 /**
- * Builds the native parser port backed by `@xberg-io/tree-sitter-language-pack`.
+ * Builds the native parser port.
  *
  * Only cached grammars are used: requesting a language that is not cached would
  * download a 23.7 MB bundle inside a tool call and stall the turn. Parsers are
- * reused per language because construction re-resolves the grammar.
+ * reused per grammar because construction re-resolves the grammar.
  *
+ * @param pack Lazy-loaded facade; a missing grammar surfaces as a failed outcome.
  * @returns A port whose methods never throw.
  * @throws Never.
  */
-export function createNativeParserPort(): ParserPort {
-    const parsers = new Map<string, Parser>();
+export function createNativeParserPort(pack: PackFacade): ParserPort {
+    const parsers = new Map<string, ReturnType<PackFacade["getParser"]>>();
+
+    const verdict = (
+        grammar: KnownLanguage,
+        content: string,
+        options: ParseOptions,
+    ): ParserOutcome => {
+        let parser = parsers.get(grammar);
+        if (parser === undefined) {
+            parser = pack.getParser(grammar);
+            parser.setParseTimeoutMs(options.timeoutMs);
+            parsers.set(grammar, parser);
+        }
+        const tree = parser.parse(content);
+        if (tree === null) {
+            return { kind: "cancelled" };
+        }
+        const root = tree.rootNode();
+        if (!root.hasError()) {
+            return { kind: "valid" };
+        }
+        return { kind: "invalid", faults: collectFaults(root, content) };
+    };
 
     return {
-        cachedLanguages: () => new Set(downloadedLanguages()),
-        parse(language, content, timeoutMs) {
+        cachedLanguages: () => new Set(pack.downloadedLanguages()),
+        parse(language, content, options) {
             try {
-                if (!new Set(downloadedLanguages()).has(language)) {
+                if (!options.cached.has(language)) {
                     return { kind: "failed", message: `grammar for ${language} is not cached` };
                 }
-                let parser = parsers.get(language);
-                if (parser === undefined) {
-                    parser = getParser(language);
-                    parser.setParseTimeoutMs(timeoutMs);
-                    parsers.set(language, parser);
+                const plan = planFor(language, (name) => pack.hasLanguage(name));
+                const primary = verdict(plan.primary, content, options);
+                if (primary.kind !== "invalid" || plan.fallback === undefined) {
+                    return primary;
                 }
-                const tree = parser.parse(content);
-                if (tree === null) {
-                    return { kind: "cancelled" };
+                if (!options.cached.has(plan.fallback)) {
+                    return primary;
                 }
-                const root = tree.rootNode();
-                if (!root.hasError()) {
-                    return { kind: "valid" };
-                }
-                return { kind: "invalid", faults: collectFaults(root, content) };
+                // The fallback only relaxes the verdict; a real error still fails both.
+                return verdict(plan.fallback, content, options).kind === "valid"
+                    ? { kind: "valid" }
+                    : primary;
             } catch (error) {
                 return {
                     kind: "failed",
@@ -175,11 +228,15 @@ export function checkSyntax(
     if (Buffer.byteLength(candidate.content, "utf8") > limits.maxFileBytes) {
         return { kind: "unchecked", reason: "file-too-large" };
     }
-    if (!port.cachedLanguages().has(candidate.language)) {
+    const cached = port.cachedLanguages();
+    if (!cached.has(candidate.language)) {
         return { kind: "unchecked", reason: "parser-not-cached" };
     }
 
-    const outcome = port.parse(candidate.language, candidate.content, limits.parseTimeoutMs);
+    const outcome = port.parse(candidate.language, candidate.content, {
+        timeoutMs: limits.parseTimeoutMs,
+        cached,
+    });
     switch (outcome.kind) {
         case "valid":
             return { kind: "valid" };

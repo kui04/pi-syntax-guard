@@ -4,7 +4,7 @@ import { createAllowlist } from "../src/languages.ts";
 import { warmLanguages, warmWorkerPath, type WarmWorker } from "../src/warm.ts";
 import type { KnownLanguage } from "../src/types.ts";
 
-const typescript = createAllowlist(["typescript"]).allowlist.names[0];
+const typescript = createAllowlist(["typescript"], () => true).allowlist.names[0];
 if (typescript === undefined) {
     throw new Error("the pack does not know typescript");
 }

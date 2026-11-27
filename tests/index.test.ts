@@ -6,9 +6,10 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it, vi } from "vitest";
 import piSyntaxGuard, { type GuardWiring } from "../src/index.ts";
+import type { PackFacade, PackNode, PackParser, PackTree } from "../src/languages.ts";
 import type { ParserOutcome, ParserPort } from "../src/parser.ts";
 import { DEFAULT_WARM_LANGUAGES } from "../src/settings.ts";
-import type { KnownLanguage } from "../src/types.ts";
+import { BUILTIN_LANGUAGES, type KnownLanguage } from "../src/types.ts";
 
 type Handler = (event: unknown, ctx: unknown) => unknown;
 type CommandHandler = (args: string, ctx: unknown) => Promise<void>;
@@ -53,6 +54,35 @@ function fakeContext(): { ctx: ExtensionContext; ui: Ui } {
     return { ctx, ui: { statuses, notices } };
 }
 
+const unusedNode: PackNode = {
+    kind: () => "ERROR",
+    startByte: () => 0,
+    endByte: () => 0,
+    startPosition: () => ({ row: 0, column: 0 }),
+    isMissing: () => false,
+    isError: () => false,
+    hasError: () => false,
+    childCount: () => 0,
+    child: () => null,
+};
+
+function unusedParser(): PackParser {
+    const tree: PackTree = { rootNode: () => unusedNode };
+    return { setParseTimeoutMs: () => undefined, parse: () => tree };
+}
+
+const knownNames = new Set<string>([...BUILTIN_LANGUAGES, "haskell"]);
+
+function fakePack(): PackFacade {
+    return {
+        detectLanguageFromPath: (path) =>
+            path.endsWith(".ts") ? "typescript" : path.endsWith(".md") ? "markdown" : null,
+        hasLanguage: (name) => knownNames.has(name),
+        downloadedLanguages: () => ["typescript"],
+        getParser: unusedParser,
+    };
+}
+
 function fakeParser(
     outcome: ParserOutcome,
     cached: readonly string[] = ["typescript"],
@@ -70,11 +100,13 @@ interface TestWiring extends GuardWiring {
 function testWiring(
     settings: unknown,
     parser: ParserPort = fakeParser({ kind: "valid" }),
+    pack: Promise<PackFacade> = Promise.resolve(fakePack()),
 ): TestWiring {
     const warmCalls: string[][] = [];
     return {
         warmCalls,
         readSettings: () => settings,
+        loadPack: () => pack,
         createParser: () => parser,
         warm: (languages: readonly KnownLanguage[]) => {
             warmCalls.push([...languages]);
@@ -106,7 +138,7 @@ describe("extension wiring", () => {
 
         await handlers.get("session_start")?.({}, ctx);
 
-        expect(ui.statuses).toEqual(["syntax-guard: 25 langs"]);
+        expect(ui.statuses).toEqual([`syntax-guard: ${BUILTIN_LANGUAGES.length} langs`]);
         await vi.waitFor(() => {
             expect(wiring.warmCalls).toEqual([[...DEFAULT_WARM_LANGUAGES]]);
         });
@@ -134,6 +166,24 @@ describe("extension wiring", () => {
         const warnings = ui.notices.filter((notice) => notice.level === "warning");
         expect(warnings).toHaveLength(1);
         expect(warnings[0]?.message).toContain("syntax-guard.exclude");
+    });
+
+    it("degrades to unchecked when the native pack cannot load", async () => {
+        const { pi, handlers } = fakePi();
+        const wiring = testWiring(
+            undefined,
+            fakeParser({ kind: "valid" }),
+            Promise.reject(new Error("no binding")),
+        );
+        const { ctx, ui } = fakeContext();
+        piSyntaxGuard(pi, wiring);
+
+        await handlers.get("session_start")?.({}, ctx);
+        const result = await handlers.get("tool_call")?.(writeEvent("}"), ctx);
+
+        expect(ui.statuses).toEqual(["syntax-guard: unavailable"]);
+        expect(ui.notices[0]?.message).toContain("no binding");
+        expect(result).toBeUndefined();
     });
 
     it("blocks a tool call and passes the reason to pi", async () => {
@@ -177,7 +227,7 @@ describe("extension wiring", () => {
         await commands.get("syntax-guard")?.("status", ctx);
 
         const message = ui.notices[0]?.message ?? "";
-        expect(message).toContain("25 languages");
+        expect(message).toContain(`${BUILTIN_LANGUAGES.length} languages`);
         expect(message).toContain("checking: typescript");
         expect(message).toContain("cached grammars: json, typescript");
     });
