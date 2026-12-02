@@ -16,7 +16,7 @@ Try it for one session without installing:
 pi -e npm:pi-syntax-guard
 ```
 
-Requires pi 1.6 or newer (the extension reads settings through `SettingsManager`) and either pi's compiled binary
+Requires pi 1.7 or newer (the extension reads settings through `SettingsManager`) and either pi's compiled binary
 (Bun) or Node.js 22.19+. On a platform without a language-pack binding (for example Termux or FreeBSD) the extension
 still loads, reports itself as unavailable, and leaves every call alone.
 
