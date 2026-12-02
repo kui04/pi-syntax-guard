@@ -42,7 +42,8 @@
         "typecheck": "tsc --noEmit",
         "test": "vitest run",
         "test:watch": "vitest",
-        "verify": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test"
+        "verify": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test",
+        "prepublishOnly": "pnpm verify"
     },
     "dependencies": {
         "@xberg-io/tree-sitter-language-pack": "~1.27.4",
