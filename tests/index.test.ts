@@ -116,11 +116,11 @@ function testWiring(
     return {
         warmCalls,
         readSettings: () => settings,
-        loadPack: () => pack,
+        loadPack: async () => pack,
         createParser: () => parser,
-        warm: (languages: readonly KnownLanguage[]) => {
+        warm: async (languages: readonly KnownLanguage[]) => {
             warmCalls.push([...languages]);
-            return Promise.resolve({ kind: "warmed", languages: [...languages] });
+            return { kind: "warmed", languages: [...languages] };
         },
     };
 }

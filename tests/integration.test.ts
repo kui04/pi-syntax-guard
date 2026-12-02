@@ -208,9 +208,9 @@ describe.skipIf(!hasTypescript)("native guard", () => {
                 },
                 parser: createNativeParserPort(pack),
                 detectLanguage: (path) => pack.detectLanguageFromPath(path),
-                readFile: () => Promise.resolve(undefined),
-                saveFaultList: () => Promise.resolve({ kind: "failed", error: "no temp dir" }),
-                stageWrite: () => Promise.resolve(undefined),
+                readFile: async () => undefined,
+                saveFaultList: async () => ({ kind: "failed", error: "no temp dir" }),
+                stageWrite: async () => undefined,
             },
         );
 

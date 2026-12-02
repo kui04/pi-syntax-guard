@@ -24,6 +24,7 @@ export default defineConfig(
                 { allowExpressions: true },
             ],
             "@typescript-eslint/no-import-type-side-effects": "error",
+            "@typescript-eslint/promise-function-async": "error",
             "@typescript-eslint/no-unused-vars": [
                 "error",
                 { argsIgnorePattern: "^_", varsIgnorePattern: "^_" },
@@ -33,6 +34,14 @@ export default defineConfig(
             curly: ["error", "all"],
             eqeqeq: ["error", "always", { null: "ignore" }],
             "no-console": ["error", { allow: ["warn", "error"] }],
+        },
+    },
+    {
+        // A promise-returning fake has nothing to await, so the two rules pull
+        // in opposite directions here. Production code keeps both.
+        files: ["tests/**/*.ts"],
+        rules: {
+            "@typescript-eslint/require-await": "off",
         },
     },
 );

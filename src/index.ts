@@ -35,7 +35,7 @@ function defaultWiring(): GuardWiring {
         readSettings: readGuardSettings,
         loadPack,
         createParser: createNativeParserPort,
-        warm: (languages) => warmLanguages(languages),
+        warm: warmLanguages,
     };
 }
 

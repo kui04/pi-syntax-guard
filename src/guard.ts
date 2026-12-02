@@ -172,10 +172,15 @@ async function decide(event: ToolCallEvent, deps: GuardDeps): Promise<GuardDecis
  * @returns `block` only when the predicted content has a proven syntax fault.
  * @throws Never: an internal failure allows the call.
  */
-export function decideToolCall(event: ToolCallEvent, deps: GuardDeps): Promise<GuardDecision> {
-    return decide(event, deps).catch((error: unknown) => {
+export async function decideToolCall(
+    event: ToolCallEvent,
+    deps: GuardDeps,
+): Promise<GuardDecision> {
+    try {
+        return await decide(event, deps);
+    } catch (error: unknown) {
         // A guard bug must never block work, and must never be silent either.
         console.error("pi-syntax-guard: internal error", error);
         return { kind: "allow-unchecked", reason: "internal-error" };
-    });
+    }
 }

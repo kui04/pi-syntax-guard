@@ -67,12 +67,12 @@ function readOutcome(message: unknown): WarmOutcome {
  * @returns What happened, so the caller can notify the user once.
  * @throws Never.
  */
-export function warmLanguages(
+export async function warmLanguages(
     languages: readonly KnownLanguage[],
     createWorker: WarmWorkerFactory = startWorker,
 ): Promise<WarmOutcome> {
     if (languages.length === 0) {
-        return Promise.resolve({ kind: "skipped", reason: "no-languages" });
+        return { kind: "skipped", reason: "no-languages" };
     }
 
     return new Promise<WarmOutcome>((resolve) => {

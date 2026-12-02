@@ -144,9 +144,9 @@ describe("serializeFaultLines", () => {
 
 describe("spillFaults", () => {
     const saves: string[] = [];
-    const save = (content: string): Promise<FaultListSave> => {
+    const save = async (content: string): Promise<FaultListSave> => {
         saves.push(content);
-        return Promise.resolve({ kind: "saved", path: "/tmp/pi-syntax-guard-abc.txt" });
+        return { kind: "saved", path: "/tmp/pi-syntax-guard-abc.txt" };
     };
 
     it("keeps a short list inline without touching the disk", async () => {
@@ -172,7 +172,7 @@ describe("spillFaults", () => {
     it("reports a failed save instead of losing the list silently", async () => {
         const spill = await spillFaults(
             toFaultSummary(cwd, path, report(MAX_INLINE_FAULTS + 1)),
-            () => Promise.resolve({ kind: "failed", error: "ENOSPC" }),
+            async () => ({ kind: "failed", error: "ENOSPC" }),
         );
 
         expect(spill).toEqual({ kind: "failed", error: "ENOSPC" });

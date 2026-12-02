@@ -41,8 +41,7 @@ function fakePort(outcome: ParserOutcome, cached = ["typescript", "javascript"])
 
 function deps(
     port: ParserPort,
-    readFile: (path: AbsolutePath) => Promise<string | undefined> = () =>
-        Promise.resolve(undefined),
+    readFile: (path: AbsolutePath) => Promise<string | undefined> = async () => undefined,
     mode: GuardMode = activeMode(),
 ): GuardDeps {
     return {
@@ -50,13 +49,14 @@ function deps(
         mode,
         parser: port,
         readFile,
-        saveFaultList: (content: string) =>
-            Promise.resolve({ kind: "saved", path: `/tmp/pi-syntax-guard-${content.length}.txt` }),
-        stageWrite: (target: string, content: string) =>
-            Promise.resolve({
-                path: `/tmp/pi-syntax-guard-stage/${target.split("/").at(-1) ?? "x"}`,
-                content,
-            }),
+        saveFaultList: async (content: string) => ({
+            kind: "saved",
+            path: `/tmp/pi-syntax-guard-${content.length}.txt`,
+        }),
+        stageWrite: async (target: string, content: string) => ({
+            path: `/tmp/pi-syntax-guard-stage/${target.split("/").at(-1) ?? "x"}`,
+            content,
+        }),
         detectLanguage: (path: string) =>
             path.endsWith(".ts") ? "typescript" : path.endsWith(".md") ? "markdown" : null,
     };
@@ -148,7 +148,7 @@ describe("decideToolCall", () => {
 
         const decision = await decideToolCall(
             editEvent("src/a.ts", [{ oldText: "const a = 1;", newText: "const a = ;" }]),
-            deps(port, () => Promise.resolve("const a = 1;\n")),
+            deps(port, async () => "const a = 1;\n"),
         );
 
         expect(decision.kind).toBe("block");
@@ -177,9 +177,9 @@ describe("decideToolCall", () => {
                     report: { kind: "complete", faults: [first, ...rest] },
                 }),
             ),
-            saveFaultList: (content) => {
+            saveFaultList: async (content) => {
                 saved.push(content);
-                return Promise.resolve({ kind: "saved", path: "/tmp/pi-syntax-guard-abc.txt" });
+                return { kind: "saved", path: "/tmp/pi-syntax-guard-abc.txt" };
             },
         };
 
@@ -199,9 +199,9 @@ describe("decideToolCall", () => {
         const content = `const a = ;\n${"// padding\n".repeat(300)}`;
         const largeDeps: GuardDeps = {
             ...deps(fakePort(invalid), undefined, activeMode({ maxFileBytes: 10_000 })),
-            stageWrite: (target, body) => {
+            stageWrite: async (target, body) => {
                 staged.push({ path: target, content: body });
-                return Promise.resolve({ path: "/tmp/pi-syntax-guard-abc/a.ts" });
+                return { path: "/tmp/pi-syntax-guard-abc/a.ts" };
             },
         };
 
@@ -219,10 +219,10 @@ describe("decideToolCall", () => {
     it("stages nothing when the call was an edit", async () => {
         const staged: string[] = [];
         const editDeps: GuardDeps = {
-            ...deps(fakePort(invalid), () => Promise.resolve("const a = 1;\n")),
-            stageWrite: (target) => {
+            ...deps(fakePort(invalid), async () => "const a = 1;\n"),
+            stageWrite: async (target) => {
                 staged.push(target);
-                return Promise.resolve({ path: "/tmp/pi-syntax-guard-abc/a.ts" });
+                return { path: "/tmp/pi-syntax-guard-abc/a.ts" };
             },
         };
 
@@ -238,7 +238,7 @@ describe("decideToolCall", () => {
     it("allows an edit whose predicted result parses", async () => {
         const decision = await decideToolCall(
             editEvent("src/a.ts", [{ oldText: "const a = 1;", newText: "const a = 2;" }]),
-            deps(fakePort({ kind: "valid" }), () => Promise.resolve("const a = 1;\n")),
+            deps(fakePort({ kind: "valid" }), async () => "const a = 1;\n"),
         );
 
         expect(decision).toEqual({ kind: "allow", checked: true });
@@ -249,7 +249,7 @@ describe("decideToolCall", () => {
 
         const decision = await decideToolCall(
             editEvent("src/a.ts", [{ oldText: "not there", newText: "x" }]),
-            deps(port, () => Promise.resolve("const a = 1;\n")),
+            deps(port, async () => "const a = 1;\n"),
         );
 
         expect(decision).toEqual({ kind: "allow-unchecked", reason: "edits-unpredictable" });
@@ -259,7 +259,7 @@ describe("decideToolCall", () => {
     it("reports an unreadable edit target as unchecked", async () => {
         const decision = await decideToolCall(
             editEvent("src/a.ts", [{ oldText: "a", newText: "b" }]),
-            deps(fakePort(invalid), () => Promise.resolve(undefined)),
+            deps(fakePort(invalid), async () => undefined),
         );
 
         expect(decision).toEqual({ kind: "allow-unchecked", reason: "file-unreadable" });
@@ -272,7 +272,7 @@ describe("decideToolCall", () => {
 
         const decision = await decideToolCall(
             editEvent("src/a.ts", malformed),
-            deps(fakePort(invalid), () => Promise.resolve("const a = 1;\n")),
+            deps(fakePort(invalid), async () => "const a = 1;\n"),
         );
 
         expect(decision).toEqual({ kind: "allow-unchecked", reason: "edits-unpredictable" });
