@@ -169,11 +169,12 @@ function wrapRenderers(
 }
 
 /**
- * Wraps the `edit` and `write` renderers.
+ * Wraps the `edit` renderers.
  *
- * Every other tool, and every ordinary tool error, delegates to `next()`. The
- * collapse and expand behaviour comes from `createBlockComponent`; pi itself
- * leaves layout to the renderer.
+ * `write` is left to pi: it appends its error text to the component that already
+ * holds the call, so the text inherits the call's background. `edit` builds a
+ * separate result container and keeps the success background, which needs the
+ * block drawn here.
  *
  * @param registry Session-scoped guard blocks.
  * @returns A resolver for `pi.registerToolRenderer`.
@@ -183,6 +184,5 @@ export function createBlockRenderer(registry: BlockViewRegistry): ToolRendererRe
     const lookup = (context: RenderContext): FaultSummary | undefined =>
         registry.lookup(context.toolCallId);
 
-    return (toolName, next) =>
-        toolName === "edit" || toolName === "write" ? wrapRenderers(next(), lookup) : next();
+    return (toolName, next) => (toolName === "edit" ? wrapRenderers(next(), lookup) : next());
 }

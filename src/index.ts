@@ -8,6 +8,7 @@ import { decideToolCall } from "./guard.ts";
 import { createAllowlist, loadPack, type PackFacade } from "./languages.ts";
 import { createNativeParserPort, type ParserPort } from "./parser.ts";
 import { saveFaultList } from "./faults-file.ts";
+import { stageWrite } from "./staged-write.ts";
 import { createBlockRenderer, createBlockViewRegistry } from "./renderer.ts";
 import { loadGuardMode, type ParsedGuardMode } from "./settings.ts";
 import type { AbsolutePath, GuardConfig, GuardMode, KnownLanguage } from "./types.ts";
@@ -171,6 +172,7 @@ export default function piSyntaxGuard(
             detectLanguage,
             readFile: readFilePort,
             saveFaultList,
+            stageWrite,
         });
 
         switch (decision.kind) {

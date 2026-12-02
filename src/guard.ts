@@ -19,7 +19,9 @@ import type {
     GuardDecision,
     GuardMode,
     KnownLanguage,
+    StagedWrite,
     SyntaxVerdict,
+    ToolKind,
 } from "./types.ts";
 
 /** Everything the decision needs; every effect is a port so tests stay in-process. */
@@ -34,6 +36,8 @@ export interface GuardDeps {
     readonly readFile: (path: AbsolutePath) => Promise<string | undefined>;
     /** Saves a fault list too long to carry inline; never throws. */
     readonly saveFaultList: (content: string) => Promise<FaultListSave>;
+    /** Saves a blocked `write` so the model can repair it in place; never throws. */
+    readonly stageWrite: (path: AbsolutePath, content: string) => Promise<StagedWrite | undefined>;
 }
 
 function limits(config: GuardConfig): { maxFileBytes: number; parseTimeoutMs: number } {
@@ -48,6 +52,7 @@ async function verdictToDecision(
     candidate: Candidate,
     verdict: SyntaxVerdict,
     deps: GuardDeps,
+    tool: ToolKind,
 ): Promise<GuardDecision> {
     switch (verdict.kind) {
         case "valid":
@@ -57,9 +62,15 @@ async function verdictToDecision(
         case "invalid": {
             const summary = toFaultSummary(deps.cwd, candidate.path, verdict.report);
             const spill = await spillFaults(summary, deps.saveFaultList);
+            // Only a blocked `write` loses the model's work: an `edit` payload is
+            // already incremental, so staging it would add a file for nothing.
+            const staged =
+                tool === "write"
+                    ? await deps.stageWrite(candidate.path, candidate.content)
+                    : undefined;
             return {
                 kind: "block",
-                reason: formatBlockedCall(summary, spill),
+                reason: formatBlockedCall(summary, spill, staged),
                 view: summary,
             };
         }
@@ -89,9 +100,15 @@ async function judge(
     content: string,
     deps: GuardDeps,
     config: GuardConfig,
+    tool: ToolKind,
 ): Promise<GuardDecision> {
     const candidate: Candidate = { path: target.path, language: target.language, content };
-    return verdictToDecision(candidate, checkSyntax(candidate, deps.parser, limits(config)), deps);
+    return verdictToDecision(
+        candidate,
+        checkSyntax(candidate, deps.parser, limits(config)),
+        deps,
+        tool,
+    );
 }
 
 async function decideEdit(
@@ -119,7 +136,7 @@ async function decideEdit(
         return { kind: "allow-unchecked", reason: prediction.reason };
     }
 
-    return judge(target, prediction.content, deps, config);
+    return judge(target, prediction.content, deps, config, "edit");
 }
 
 async function decide(event: ToolCallEvent, deps: GuardDeps): Promise<GuardDecision> {
@@ -133,7 +150,7 @@ async function decide(event: ToolCallEvent, deps: GuardDeps): Promise<GuardDecis
         if (target === undefined) {
             return notEligible();
         }
-        return judge(target, event.input.content, deps, config);
+        return judge(target, event.input.content, deps, config, "write");
     }
 
     if (isToolCallEventType("edit", event)) {

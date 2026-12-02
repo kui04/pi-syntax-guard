@@ -7,6 +7,7 @@ import type {
     FaultSpill,
     FaultSummary,
     RelativePath,
+    StagedWrite,
 } from "./types.ts";
 
 /** Fault lines the model reads inline; the rest go to a file it can read. */
@@ -93,10 +94,15 @@ function spillNote(shown: number, total: number, spill: FaultSpill): string {
  *
  * @param summary A guard block's structured view.
  * @param spill Where the overflow list went; `inline` when nothing overflowed.
- * @returns One line per shown fault, plus the overflow or partial note.
+ * @param staged Content copy the model can repair in place, when one was saved.
+ * @returns One line per shown fault, plus the overflow, partial, and staged notes.
  * @throws Never.
  */
-export function formatBlockedCall(summary: FaultSummary, spill: FaultSpill): BlockReason {
+export function formatBlockedCall(
+    summary: FaultSummary,
+    spill: FaultSpill,
+    staged?: StagedWrite,
+): BlockReason {
     const lines = faultLines(summary);
     const shown = lines.slice(0, MAX_INLINE_FAULTS);
     if (lines.length > shown.length) {
@@ -104,6 +110,9 @@ export function formatBlockedCall(summary: FaultSummary, spill: FaultSpill): Blo
     }
     if (summary.completeness === "partial") {
         shown.push(PARTIAL_FAULTS_NOTE);
+    }
+    if (staged !== undefined) {
+        shown.push(`[Staged copy: ${staged.path}. Fix it there, then copy it back.]`);
     }
     return shown.join("\n") as BlockReason;
 }

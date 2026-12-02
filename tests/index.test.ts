@@ -226,7 +226,7 @@ describe("extension wiring", () => {
             throw new Error("expected a registered tool renderer");
         }
 
-        const renderers = resolver("write", () => ({
+        const renderers = resolver("edit", () => ({
             renderResult: () => ({ render: () => ["base-result"], invalidate: () => undefined }),
         }));
         if (renderers?.renderResult === undefined) {

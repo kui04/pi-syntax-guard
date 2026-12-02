@@ -7,7 +7,9 @@ import type { AbsolutePath, GuardMode } from "../src/types.ts";
 
 const languages = createAllowlist(["typescript", "javascript"], () => true).allowlist;
 
-function activeMode(overrides: { exclude?: readonly string[] } = {}): GuardMode {
+function activeMode(
+    overrides: { exclude?: readonly string[]; maxFileBytes?: number } = {},
+): GuardMode {
     return {
         kind: "active",
         config: {
@@ -15,7 +17,7 @@ function activeMode(overrides: { exclude?: readonly string[] } = {}): GuardMode 
             autoWarm: false,
             warmLanguages: [],
             exclude: overrides.exclude ?? [],
-            maxFileBytes: 1_000,
+            maxFileBytes: overrides.maxFileBytes ?? 1_000,
             parseTimeoutMs: 1_000,
         },
     };
@@ -50,6 +52,11 @@ function deps(
         readFile,
         saveFaultList: (content: string) =>
             Promise.resolve({ kind: "saved", path: `/tmp/pi-syntax-guard-${content.length}.txt` }),
+        stageWrite: (target: string, content: string) =>
+            Promise.resolve({
+                path: `/tmp/pi-syntax-guard-stage/${target.split("/").at(-1) ?? "x"}`,
+                content,
+            }),
         detectLanguage: (path: string) =>
             path.endsWith(".ts") ? "typescript" : path.endsWith(".md") ? "markdown" : null,
     };
@@ -185,6 +192,47 @@ describe("decideToolCall", () => {
         expect(saved[0]?.split("\n")).toHaveLength(30);
         expect(decision.reason).toContain("Full list: /tmp/pi-syntax-guard-abc.txt");
         expect(decision.view.faults).toHaveLength(30);
+    });
+
+    it("stages a blocked write so the model can fix it in place", async () => {
+        const staged: { path: string; content: string }[] = [];
+        const content = `const a = ;\n${"// padding\n".repeat(300)}`;
+        const largeDeps: GuardDeps = {
+            ...deps(fakePort(invalid), undefined, activeMode({ maxFileBytes: 10_000 })),
+            stageWrite: (target, body) => {
+                staged.push({ path: target, content: body });
+                return Promise.resolve({ path: "/tmp/pi-syntax-guard-abc/a.ts" });
+            },
+        };
+
+        const decision = await decideToolCall(writeEvent("src/a.ts", content), largeDeps);
+
+        if (decision.kind !== "block") {
+            throw new Error("expected a block");
+        }
+        expect(staged).toHaveLength(1);
+        expect(staged[0]?.path).toBe("/repo/src/a.ts");
+        expect(staged[0]?.content).toBe(content);
+        expect(decision.reason).toContain("[Staged copy: /tmp/pi-syntax-guard-abc/a.ts.");
+    });
+
+    it("stages nothing when the call was an edit", async () => {
+        const staged: string[] = [];
+        const editDeps: GuardDeps = {
+            ...deps(fakePort(invalid), () => Promise.resolve("const a = 1;\n")),
+            stageWrite: (target) => {
+                staged.push(target);
+                return Promise.resolve({ path: "/tmp/pi-syntax-guard-abc/a.ts" });
+            },
+        };
+
+        const decision = await decideToolCall(
+            editEvent("src/a.ts", [{ oldText: "const a = 1;", newText: "const a = ;" }]),
+            editDeps,
+        );
+
+        expect(decision.kind).toBe("block");
+        expect(staged).toEqual([]);
     });
 
     it("allows an edit whose predicted result parses", async () => {

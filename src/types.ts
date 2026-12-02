@@ -145,6 +145,17 @@ export type FaultListSave =
 /** Where the fault list went: inline, or the result of saving the overflow. */
 export type FaultSpill = FaultListSave | { readonly kind: "inline" };
 
+/**
+ * Content of a blocked `write`, saved so the model repairs it in place instead
+ * of re-sending the whole file.
+ */
+export interface StagedWrite {
+    readonly path: string;
+}
+
+/** Tool whose call the guard is judging; only `write` sends a whole file. */
+export type ToolKind = "write" | "edit";
+
 /** Result of parsing candidate content. */
 export type SyntaxVerdict =
     | { readonly kind: "valid" }
