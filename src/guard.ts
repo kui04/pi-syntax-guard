@@ -4,15 +4,17 @@ import {
     type EditToolCallEvent,
     type ToolCallEvent,
 } from "@earendil-works/pi-coding-agent";
+import { toFaultSummary } from "./block-view.ts";
 import { isExcluded } from "./exclude.ts";
 import { resolveLanguage } from "./languages.ts";
-import { formatBlockedCall } from "./messages.ts";
+import { formatBlockedCall, spillFaults } from "./block-view.ts";
 import { asAbsolutePath } from "./paths.ts";
 import { checkSyntax, type ParserPort } from "./parser.ts";
 import { predictEditContent, toTextEdits } from "./predict.ts";
 import type {
     AbsolutePath,
     Candidate,
+    FaultListSave,
     GuardConfig,
     GuardDecision,
     GuardMode,
@@ -30,6 +32,8 @@ export interface GuardDeps {
     readonly detectLanguage: (path: string) => string | null;
     /** Reads a file for `edit` prediction; `undefined` when it cannot be read. */
     readonly readFile: (path: AbsolutePath) => Promise<string | undefined>;
+    /** Saves a fault list too long to carry inline; never throws. */
+    readonly saveFaultList: (content: string) => Promise<FaultListSave>;
 }
 
 function limits(config: GuardConfig): { maxFileBytes: number; parseTimeoutMs: number } {
@@ -40,14 +44,25 @@ function notEligible(): GuardDecision {
     return { kind: "allow", checked: false };
 }
 
-function verdictToDecision(candidate: Candidate, verdict: SyntaxVerdict): GuardDecision {
+async function verdictToDecision(
+    candidate: Candidate,
+    verdict: SyntaxVerdict,
+    deps: GuardDeps,
+): Promise<GuardDecision> {
     switch (verdict.kind) {
         case "valid":
             return { kind: "allow", checked: true };
-        case "invalid":
-            return { kind: "block", reason: formatBlockedCall(candidate.path, verdict.faults) };
         case "unchecked":
             return { kind: "allow-unchecked", reason: verdict.reason };
+        case "invalid": {
+            const summary = toFaultSummary(deps.cwd, candidate.path, verdict.report);
+            const spill = await spillFaults(summary, deps.saveFaultList);
+            return {
+                kind: "block",
+                reason: formatBlockedCall(summary, spill),
+                view: summary,
+            };
+        }
     }
 }
 
@@ -69,14 +84,14 @@ function resolveTarget(rawPath: string, deps: GuardDeps, config: GuardConfig): T
     return { path, language };
 }
 
-function judge(
+async function judge(
     target: Target,
     content: string,
     deps: GuardDeps,
     config: GuardConfig,
-): GuardDecision {
+): Promise<GuardDecision> {
     const candidate: Candidate = { path: target.path, language: target.language, content };
-    return verdictToDecision(candidate, checkSyntax(candidate, deps.parser, limits(config)));
+    return verdictToDecision(candidate, checkSyntax(candidate, deps.parser, limits(config)), deps);
 }
 
 async function decideEdit(

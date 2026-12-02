@@ -48,6 +48,8 @@ function deps(
         mode,
         parser: port,
         readFile,
+        saveFaultList: (content: string) =>
+            Promise.resolve({ kind: "saved", path: `/tmp/pi-syntax-guard-${content.length}.txt` }),
         detectLanguage: (path: string) =>
             path.endsWith(".ts") ? "typescript" : path.endsWith(".md") ? "markdown" : null,
     };
@@ -63,7 +65,10 @@ function editEvent(path: string, edits: EditToolCallEvent["input"]["edits"]): Ed
 
 const invalid: ParserOutcome = {
     kind: "invalid",
-    faults: [{ position: { line: 1, column: 1 }, detail: 'missing "}"' }],
+    report: {
+        kind: "complete",
+        faults: [{ position: { line: 1, column: 1 }, detail: 'missing "}"' }],
+    },
 };
 
 describe("decideToolCall", () => {
@@ -76,8 +81,10 @@ describe("decideToolCall", () => {
         if (decision.kind !== "block") {
             throw new Error("expected a block");
         }
-        expect(decision.reason).toContain("/repo/src/a.ts:1:1");
+        expect(decision.reason).toContain("src/a.ts:1:1");
         expect(decision.reason).toContain('missing "}"');
+        expect(decision.reason).not.toContain("/repo/");
+        expect(decision.view.path).toBe("src/a.ts");
         expect(port.calls).toHaveLength(1);
     });
 
@@ -138,8 +145,46 @@ describe("decideToolCall", () => {
         );
 
         expect(decision.kind).toBe("block");
+        if (decision.kind !== "block") {
+            throw new Error("expected a block");
+        }
+        expect(decision.view.completeness).toBe("complete");
         expect(port.calls).toHaveLength(1);
         expect(port.calls[0]?.content).toBe("const a = ;\n");
+    });
+
+    it("saves a long fault list and tells the model where it is", async () => {
+        const faults = Array.from({ length: 30 }, (_, index) => ({
+            position: { line: index + 1, column: 1 },
+            detail: `unexpected "v${index}"`,
+        }));
+        const [first, ...rest] = faults;
+        if (first === undefined) {
+            throw new Error("expected a fault");
+        }
+        const saved: string[] = [];
+        const deps30: GuardDeps = {
+            ...deps(
+                fakePort({
+                    kind: "invalid",
+                    report: { kind: "complete", faults: [first, ...rest] },
+                }),
+            ),
+            saveFaultList: (content) => {
+                saved.push(content);
+                return Promise.resolve({ kind: "saved", path: "/tmp/pi-syntax-guard-abc.txt" });
+            },
+        };
+
+        const decision = await decideToolCall(writeEvent("src/a.ts", "}"), deps30);
+
+        if (decision.kind !== "block") {
+            throw new Error("expected a block");
+        }
+        expect(saved).toHaveLength(1);
+        expect(saved[0]?.split("\n")).toHaveLength(30);
+        expect(decision.reason).toContain("Full list: /tmp/pi-syntax-guard-abc.txt");
+        expect(decision.view.faults).toHaveLength(30);
     });
 
     it("allows an edit whose predicted result parses", async () => {

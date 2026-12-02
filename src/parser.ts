@@ -3,14 +3,15 @@ import type { PackFacade, PackNode } from "./languages.ts";
 import { toKnownLanguage } from "./languages.ts";
 import type {
     Candidate,
+    FaultReport,
     KnownLanguage,
     SyntaxFault,
     SyntaxFaults,
     SyntaxVerdict,
 } from "./types.ts";
 
-/** Faults beyond this count add no value: the model needs the first few, not all 371. */
-const MAX_REPORTED_FAULTS = 20;
+/** Safety cap only: a pathological file must not fill memory. Every fault below it reaches the model. */
+const MAX_REPORTED_FAULTS = 500;
 
 /** Longest error excerpt quoted back to the model. */
 const MAX_EXCERPT_LENGTH = 60;
@@ -27,7 +28,7 @@ export interface ParserPlan {
 /** What one parse attempt produced. */
 export type ParserOutcome =
     | { readonly kind: "valid" }
-    | { readonly kind: "invalid"; readonly faults: SyntaxFaults }
+    | { readonly kind: "invalid"; readonly report: FaultReport }
     | { readonly kind: "cancelled" }
     | { readonly kind: "failed"; readonly message: string };
 
@@ -102,29 +103,56 @@ function excerpt(contentBytes: Buffer, node: PackNode): string {
     return `unexpected ${JSON.stringify(quoted)}`;
 }
 
-/** Walks the tree in document order and collects error and missing nodes. */
-function collectFaults(root: PackNode, content: string): SyntaxFaults {
+/** Narrows the collected list; `hasError()` proved a fault exists. */
+function toFaults(faults: SyntaxFault[]): SyntaxFaults {
+    const [first, ...rest] = faults;
+    if (first === undefined) {
+        // `hasError()` was true, so a fault exists; this keeps the block honest anyway.
+        return [{ position: toSourcePosition(0, 0), detail: "unparsable syntax" }];
+    }
+    return [first, ...rest];
+}
+
+/** Describes one error or missing node, or `undefined` for a node that parses. */
+function faultOf(node: PackNode, contentBytes: Buffer): SyntaxFault | undefined {
+    if (node.isMissing()) {
+        return {
+            position: toSourcePosition(node.startPosition().row, node.startPosition().column),
+            detail: `missing ${JSON.stringify(node.kind())}`,
+        };
+    }
+    if (node.isError()) {
+        return {
+            position: toSourcePosition(node.startPosition().row, node.startPosition().column),
+            detail: excerpt(contentBytes, node),
+        };
+    }
+    return undefined;
+}
+
+/**
+ * Walks the tree in document order and collects error and missing nodes.
+ *
+ * The walk continues one node past the cap: meeting another fault there proves
+ * the list is partial, so the model is told more faults exist instead of being
+ * told the file is clean after the listed ones.
+ */
+function collectFaults(root: PackNode, content: string): FaultReport {
     const contentBytes = Buffer.from(content, "utf8");
     const faults: SyntaxFault[] = [];
     const pending: PackNode[] = [root];
 
-    while (pending.length > 0 && faults.length < MAX_REPORTED_FAULTS) {
+    while (pending.length > 0) {
         const node = pending.pop();
         if (node === undefined) {
             break;
         }
-        if (node.isMissing()) {
-            faults.push({
-                position: toSourcePosition(node.startPosition().row, node.startPosition().column),
-                detail: `missing ${JSON.stringify(node.kind())}`,
-            });
-            continue;
-        }
-        if (node.isError()) {
-            faults.push({
-                position: toSourcePosition(node.startPosition().row, node.startPosition().column),
-                detail: excerpt(contentBytes, node),
-            });
+        const fault = faultOf(node, contentBytes);
+        if (fault !== undefined) {
+            if (faults.length >= MAX_REPORTED_FAULTS) {
+                return { kind: "partial", faults: toFaults(faults) };
+            }
+            faults.push(fault);
             continue;
         }
         for (let index = node.childCount() - 1; index >= 0; index -= 1) {
@@ -135,12 +163,7 @@ function collectFaults(root: PackNode, content: string): SyntaxFaults {
         }
     }
 
-    const [first, ...rest] = faults;
-    if (first === undefined) {
-        // `hasError()` was true, so a fault exists; this keeps the block honest anyway.
-        return [{ position: toSourcePosition(0, 0), detail: "unparsable syntax" }];
-    }
-    return [first, ...rest];
+    return { kind: "complete", faults: toFaults(faults) };
 }
 
 /**
@@ -176,7 +199,7 @@ export function createNativeParserPort(pack: PackFacade): ParserPort {
         if (!root.hasError()) {
             return { kind: "valid" };
         }
-        return { kind: "invalid", faults: collectFaults(root, content) };
+        return { kind: "invalid", report: collectFaults(root, content) };
     };
 
     return {
@@ -241,7 +264,7 @@ export function checkSyntax(
         case "valid":
             return { kind: "valid" };
         case "invalid":
-            return { kind: "invalid", faults: outcome.faults };
+            return { kind: "invalid", report: outcome.report };
         case "cancelled":
             return { kind: "unchecked", reason: "parse-cancelled" };
         case "failed":

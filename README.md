@@ -27,8 +27,26 @@ The extension listens to the `tool_call` event:
 1. A `write` call carries the whole file, so the guard parses `content` directly.
 2. An `edit` call is replayed in memory against the file on disk, then the predicted result is parsed. The replay
    mirrors pi's edit rules: every `oldText` must match exactly, uniquely, and without overlapping another edit.
-3. A parse that reports an error or a missing node blocks the call. The block reason names the file, the line, the
-   column, and the offending text, and the file on disk stays untouched.
+3. A parse that reports an error or a missing node blocks the call, and the file on disk stays untouched. The block
+   reports one line per fault, `path:line:column` followed by the offending text, with the path relative to the
+   session cwd:
+
+    ```text
+    src/a.ts:12:5  missing "}"
+    src/a.ts:14:9  unexpected "="
+    ```
+
+    The model reads every reported fault as the tool result, with no prose around it. The TUI draws the same lines in
+    the tool row on the theme's `toolErrorBg`, with the position linked to the file so a click opens it. The block
+    collapses to five faults plus the `app.tools.expand` hint, like pi's own renderers; expanding shows every fault.
+    The diff above it is drawn by pi's `edit` renderer and keeps its own length. Both views render one shared value, so
+    they cannot disagree.
+
+    The block carries 20 faults inline. A longer list is saved to a `pi-syntax-guard-<hex>.txt` file under the OS temp
+    directory, and the block ends with `[Showing 20 of N. Full list: <path>]`, so the model can read every fault without
+    spending its context on hundreds of lines. A save that fails says so instead of dropping the list. The parser stops
+    collecting only at 500 faults, a safety cap; such a block ends with `... more faults exist`.
+
 4. A `.json` file that fails the strict grammar is retried with `json5`, so comments and trailing commas in
    `tsconfig.json` and similar files stay valid. A real JSON error fails both grammars and is still blocked.
 
@@ -92,6 +110,8 @@ Commands:
   disk. If the first leaves the file unparsable and only the second completes it, the first can be blocked. Batch
   changes to one file into a single `edit` call.
 - A guard bug never blocks a call: it is reported once as `internal-error` and the call runs unchecked.
+- A guard block is drawn only while the session is running. A guard block reopened from a session file, and a block
+  shown in an HTML export, fall back to the plain tool error text.
 - The extension runs under both pi's compiled binary (Bun) and the npm package (Node >= 22.19).
 
 ## Development

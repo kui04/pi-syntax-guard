@@ -7,6 +7,8 @@ import {
 import { decideToolCall } from "./guard.ts";
 import { createAllowlist, loadPack, type PackFacade } from "./languages.ts";
 import { createNativeParserPort, type ParserPort } from "./parser.ts";
+import { saveFaultList } from "./faults-file.ts";
+import { createBlockRenderer, createBlockViewRegistry } from "./renderer.ts";
 import { loadGuardMode, type ParsedGuardMode } from "./settings.ts";
 import type { AbsolutePath, GuardConfig, GuardMode, KnownLanguage } from "./types.ts";
 import { warmLanguages, type WarmOutcome } from "./warm.ts";
@@ -94,6 +96,8 @@ export default function piSyntaxGuard(
     let pack: PackFacade | undefined;
     let detectLanguage: (path: string) => string | null = () => null;
     const notified = new Set<string>();
+    // Blocks are recorded by tool call id, so the renderer never guesses from result text.
+    const blocks = createBlockViewRegistry();
 
     const getParser = (): ParserPort => {
         if (pack === undefined) {
@@ -134,6 +138,7 @@ export default function piSyntaxGuard(
         pack = undefined;
         detectLanguage = () => null;
         notified.clear();
+        blocks.clear();
 
         try {
             pack = await wiring.loadPack();
@@ -165,10 +170,12 @@ export default function piSyntaxGuard(
             parser: getParser(),
             detectLanguage,
             readFile: readFilePort,
+            saveFaultList,
         });
 
         switch (decision.kind) {
             case "block":
+                blocks.record(event.toolCallId, decision.view);
                 return { block: true, reason: decision.reason };
             case "allow-unchecked":
                 if (ctx.hasUI && !notified.has(decision.reason)) {
@@ -183,6 +190,8 @@ export default function piSyntaxGuard(
                 return undefined;
         }
     });
+
+    pi.registerToolRenderer(createBlockRenderer(blocks));
 
     pi.registerCommand("syntax-guard", {
         description: "Show guard status or warm grammars",

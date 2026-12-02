@@ -112,10 +112,43 @@ export type Prediction =
 /** One or more faults; a block always carries a reason. */
 export type SyntaxFaults = readonly [SyntaxFault, ...SyntaxFault[]];
 
+declare const relativePathBrand: unique symbol;
+
+/** A path already shortened against the session cwd; only `toRelativePath` produces one. */
+export type RelativePath = string & { readonly [relativePathBrand]: "relative" };
+
+/**
+ * Faults from one parse. `partial` means the parser stopped before the end of
+ * the file, so more faults exist than the ones reported.
+ */
+export type FaultReport =
+    | { readonly kind: "complete"; readonly faults: SyntaxFaults }
+    | { readonly kind: "partial"; readonly faults: SyntaxFaults };
+
+/**
+ * The single display model behind a guard block: the file the call would have
+ * written, its faults, and whether the parser saw all of them. The model-facing
+ * text and the TUI component both render this value, so they cannot disagree.
+ */
+export interface FaultSummary {
+    readonly path: RelativePath;
+    /** `partial` means more faults exist than the parser collected. */
+    readonly completeness: "complete" | "partial";
+    readonly faults: SyntaxFaults;
+}
+
+/** The full fault list was saved, or why it could not be. */
+export type FaultListSave =
+    | { readonly kind: "saved"; readonly path: string }
+    | { readonly kind: "failed"; readonly error: string };
+
+/** Where the fault list went: inline, or the result of saving the overflow. */
+export type FaultSpill = FaultListSave | { readonly kind: "inline" };
+
 /** Result of parsing candidate content. */
 export type SyntaxVerdict =
     | { readonly kind: "valid" }
-    | { readonly kind: "invalid"; readonly faults: SyntaxFaults }
+    | { readonly kind: "invalid"; readonly report: FaultReport }
     | { readonly kind: "unchecked"; readonly reason: UncheckedReason };
 
 /** What the guard decided for one tool call. */
@@ -123,7 +156,7 @@ export type GuardDecision =
     | { readonly kind: "allow"; readonly checked: true }
     | { readonly kind: "allow"; readonly checked: false }
     | { readonly kind: "allow-unchecked"; readonly reason: UncheckedReason }
-    | { readonly kind: "block"; readonly reason: BlockReason };
+    | { readonly kind: "block"; readonly reason: BlockReason; readonly view: FaultSummary };
 
 /** A single exact-text replacement, already parsed from the tool input. */
 export interface TextEdit {

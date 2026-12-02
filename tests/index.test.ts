@@ -3,6 +3,7 @@ import type {
     ExtensionContext,
     ToolCallEvent,
     ToolCallEventResult,
+    ToolRenderers,
 } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it, vi } from "vitest";
 import piSyntaxGuard, { type GuardWiring } from "../src/index.ts";
@@ -13,26 +14,35 @@ import { BUILTIN_LANGUAGES, type KnownLanguage } from "../src/types.ts";
 
 type Handler = (event: unknown, ctx: unknown) => unknown;
 type CommandHandler = (args: string, ctx: unknown) => Promise<void>;
+type Resolver = (
+    toolName: string,
+    next: () => ToolRenderers | undefined,
+) => ToolRenderers | undefined;
 
 interface Harness {
     readonly pi: ExtensionAPI;
     readonly handlers: Map<string, Handler>;
     readonly commands: Map<string, CommandHandler>;
+    readonly resolvers: Resolver[];
 }
 
 function fakePi(): Harness {
     const handlers = new Map<string, Handler>();
     const commands = new Map<string, CommandHandler>();
+    const resolvers: Resolver[] = [];
     const pi = {
         on: (name: string, handler: Handler) => {
             handlers.set(name, handler);
             return () => undefined;
         },
+        registerToolRenderer: (resolver: Resolver) => {
+            resolvers.push(resolver);
+        },
         registerCommand: (name: string, options: { handler: CommandHandler }) => {
             commands.set(name, options.handler);
         },
     } as unknown as ExtensionAPI;
-    return { pi, handlers, commands };
+    return { pi, handlers, commands, resolvers };
 }
 
 interface Ui {
@@ -126,7 +136,10 @@ function writeEvent(content: string): ToolCallEvent {
 
 const invalid: ParserOutcome = {
     kind: "invalid",
-    faults: [{ position: { line: 1, column: 1 }, detail: 'missing "}"' }],
+    report: {
+        kind: "complete",
+        faults: [{ position: { line: 1, column: 1 }, detail: 'missing "}"' }],
+    },
 };
 
 describe("extension wiring", () => {
@@ -198,7 +211,47 @@ describe("extension wiring", () => {
         )) as ToolCallEventResult;
 
         expect(result.block).toBe(true);
-        expect(result.reason).toContain("/repo/src/a.ts:1:1");
+        expect(result.reason).toContain("src/a.ts:1:1");
+        expect(result.reason).not.toContain("/repo/");
+    });
+
+    it("draws a blocked call with the guard block instead of the raw reason", async () => {
+        const { pi, handlers, resolvers } = fakePi();
+        const { ctx } = fakeContext();
+        piSyntaxGuard(pi, testWiring(undefined, fakeParser(invalid)));
+        await handlers.get("session_start")?.({}, ctx);
+        await handlers.get("tool_call")?.(writeEvent("}"), ctx);
+        const resolver = resolvers[0];
+        if (resolver === undefined) {
+            throw new Error("expected a registered tool renderer");
+        }
+
+        const renderers = resolver("write", () => ({
+            renderResult: () => ({ render: () => ["base-result"], invalidate: () => undefined }),
+        }));
+        if (renderers?.renderResult === undefined) {
+            throw new Error("expected a wrapped renderResult");
+        }
+        const component = renderers.renderResult(
+            {
+                content: [{ type: "text", text: "pi-syntax-guard blocked this call" }],
+                details: undefined,
+            },
+            { expanded: false, isPartial: false },
+            {
+                fg: (_color: string, text: string) => text,
+                bg: (_color: string, text: string) => text,
+            } as never,
+            { cwd: "/repo", toolCallId: "call-1", isError: true } as never,
+        );
+
+        const text = component
+            .render(80)
+            .join("\n")
+            .replace(/\u001b\]8;;[^\u0007\u001b]*(\u0007|\u001b\\)?/g, "");
+        expect(text).toContain('src/a.ts:1:1  missing "}"');
+        expect(text).not.toContain("blocked this call");
+        expect(text).not.toContain("/repo/src/a.ts:");
     });
 
     it("notifies only once per unchecked reason", async () => {

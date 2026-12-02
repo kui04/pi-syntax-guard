@@ -66,17 +66,20 @@ describe("checkSyntax", () => {
     });
 
     it("passes faults through", () => {
-        const faults = [{ position: { line: 2, column: 1 }, detail: 'unexpected "}"' }] as const;
+        const report = {
+            kind: "complete",
+            faults: [{ position: { line: 2, column: 1 }, detail: 'unexpected "}"' }],
+        } as const;
 
         expect(
             checkSyntax(
                 candidate("}"),
-                fakePort(["typescript"], { kind: "invalid", faults }),
+                fakePort(["typescript"], { kind: "invalid", report }),
                 limits,
             ),
         ).toEqual({
             kind: "invalid",
-            faults,
+            report,
         });
     });
 

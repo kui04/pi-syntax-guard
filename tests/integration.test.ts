@@ -62,8 +62,8 @@ describe.skipIf(!hasTypescript)("native parser", () => {
             throw new Error(`expected invalid, got ${verdict.kind}`);
         }
         // tree-sitter pins a missing token to the end of the last parsed line.
-        expect(verdict.faults[0].position.line).toBe(2);
-        expect(verdict.faults[0].detail).toContain("missing");
+        expect(verdict.report.faults[0].position.line).toBe(2);
+        expect(verdict.report.faults[0].detail).toContain("missing");
     });
 
     it("quotes the offending text after multi-byte characters", () => {
@@ -78,8 +78,51 @@ describe.skipIf(!hasTypescript)("native parser", () => {
             throw new Error(`expected invalid, got ${verdict.kind}`);
         }
         // Byte offsets must not leak into a UTF-16 slice, or the excerpt is lost.
-        expect(verdict.faults[0].detail).toContain("=");
-        expect(verdict.faults[0].detail).not.toBe("unexpected syntax");
+        expect(verdict.report.faults[0].detail).toContain("=");
+        expect(verdict.report.faults[0].detail).not.toBe("unexpected syntax");
+    });
+
+    it("collects every fault below the safety cap", () => {
+        if (port === undefined) {
+            throw new Error("pack unavailable");
+        }
+        const content = Array.from({ length: 25 }, (_, index) => `const v${index} = ;`).join("\n");
+
+        const verdict = checkSyntax(candidate("a.ts", `${content}\n`), port, limits);
+
+        if (verdict.kind !== "invalid") {
+            throw new Error(`expected invalid, got ${verdict.kind}`);
+        }
+        expect(verdict.report.kind).toBe("complete");
+        expect(verdict.report.faults).toHaveLength(25);
+    });
+
+    it("leaves a short list complete", () => {
+        if (port === undefined) {
+            throw new Error("pack unavailable");
+        }
+
+        const verdict = checkSyntax(candidate("a.ts", "const a = ;\n"), port, limits);
+
+        if (verdict.kind !== "invalid") {
+            throw new Error(`expected invalid, got ${verdict.kind}`);
+        }
+        expect(verdict.report.kind).toBe("complete");
+    });
+
+    it("marks a list that reached the safety cap as partial", () => {
+        if (port === undefined) {
+            throw new Error("pack unavailable");
+        }
+        const content = Array.from({ length: 600 }, (_, index) => `const w${index} = ;`).join("\n");
+
+        const verdict = checkSyntax(candidate("a.ts", `${content}\n`), port, limits);
+
+        if (verdict.kind !== "invalid") {
+            throw new Error(`expected invalid, got ${verdict.kind}`);
+        }
+        expect(verdict.report.kind).toBe("partial");
+        expect(verdict.report.faults).toHaveLength(500);
     });
 });
 
@@ -166,6 +209,7 @@ describe.skipIf(!hasTypescript)("native guard", () => {
                 parser: createNativeParserPort(pack),
                 detectLanguage: (path) => pack.detectLanguageFromPath(path),
                 readFile: () => Promise.resolve(undefined),
+                saveFaultList: () => Promise.resolve({ kind: "failed", error: "no temp dir" }),
             },
         );
 
